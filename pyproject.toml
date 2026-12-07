@@ -1,0 +1,19 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "pr-triage-agent"
+version = "0.1.0"
+description = "Automated PR & Code-Review Triage Agent"
+requires-python = ">=3.11"
+dependencies = [
+    "claude-agent-sdk",
+    "pytest",
+]
+
+[project.scripts]
+triage = "agent.triage_agent:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["agent"]

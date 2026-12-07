@@ -1,0 +1,100 @@
+name: PR & Issue Triage Agent
+
+on:
+  # Yeni bir PR açıldığında veya başlık/açıklama güncellendiğinde
+  pull_request:
+    types: [opened, edited]
+
+  # Issue'ya etiket eklendiğinde (ai-fix etiketini filtreleriz)
+  issues:
+    types: [labeled]
+
+jobs:
+  triage:
+    name: Run Triage Agent
+    runs-on: ubuntu-latest
+
+    # Issues eventi: yalnızca ai-fix etiketi eklendiğinde çalış
+    # PR eventi: her zaman çalış (koşul yok)
+    if: |
+      github.event_name == 'pull_request' ||
+      (github.event_name == 'issues' && github.event.label.name == 'ai-fix')
+
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install uv
+        run: pip install uv --quiet
+
+      - name: Create venv & install dependencies
+        run: |
+          uv venv
+          uv pip install -e .
+
+      - name: Build issue description
+        id: build_issue
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            ISSUE_TEXT="PR #${{ github.event.pull_request.number }}: ${{ github.event.pull_request.title }}
+
+          ${{ github.event.pull_request.body }}"
+          else
+            ISSUE_TEXT="Issue #${{ github.event.issue.number }}: ${{ github.event.issue.title }}
+
+          ${{ github.event.issue.body }}"
+          fi
+          # Çok satırlı değeri GitHub output'a yaz
+          {
+            echo "issue_text<<EOF"
+            echo "$ISSUE_TEXT"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Run triage agent
+        id: triage
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          .venv/bin/python -m agent.triage_agent \
+            --repo . \
+            --issue "${{ steps.build_issue.outputs.issue_text }}" \
+            | tee triage_output.txt
+
+      - name: Post triage result as comment (PR)
+        if: github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const output = fs.readFileSync('triage_output.txt', 'utf8');
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body: `## 🤖 PR Triage Sonucu\n\n\`\`\`\n${output}\n\`\`\``
+            });
+
+      - name: Post triage result as comment (Issue)
+        if: github.event_name == 'issues'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const output = fs.readFileSync('triage_output.txt', 'utf8');
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body: `## 🤖 Triage Sonucu (ai-fix)\n\n\`\`\`\n${output}\n\`\`\``
+            });
